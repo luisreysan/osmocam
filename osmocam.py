@@ -263,7 +263,7 @@ async def run(args: argparse.Namespace) -> None:
             joined = True
             await asyncio.to_thread(wifi.join, ssid, password, args.join_timeout, args.interface)
             transport = camera.get("transport") or dict(DEFAULT_TRANSPORT)
-            if transport.get("poke", True):
+            if transport.get("poke", True) and camera.get("model_id") != models.POCKET2:
                 await asyncio.to_thread(datalink.poke)
             session = datalink.Datalink(port=transport.get("port", datalink.DATALINK_PORT), on_video=decoder.feed,
                                         liveview=models.liveview_mode(camera.get("model_id")))
