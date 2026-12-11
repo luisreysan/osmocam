@@ -249,3 +249,22 @@ Third-party notices and credits: [NOTICE.md](NOTICE.md).
 
 [MIT](LICENSE). Note that OsmoCam uses pyvirtualcam (GPL-2.0) as a separately installed library; see
 [NOTICE.md](NOTICE.md).
+
+### Video quality and measurements
+
+The default proprietary Live View remains unchanged. Action 4 tests reported in this
+repository observed HEVC at 1280x720 and about 25 fps; recording format settings do
+not establish the Live View format. The virtual camera currently outputs 1280x720;
+`--fps` sets its advertised frame rate, not the camera encoder. The log reports
+actual decoded dimensions and pixel format, decoded frames per second, incoming
+video bitrate, decoder errors and decoder queue drops. The latency figure starts
+at receipt of a frame's first packet and ends at output; it excludes capture,
+encoding and earlier network delay and is not end-to-end latency.
+
+`--preview-quality 95` raises the browser preview's JPEG quality (default 80,
+valid range 1–100). This affects only the browser preview, not the virtual camera
+or the native camera stream, and can increase CPU and bandwidth use.
+
+External Action 4 experiments report 1080p30 RTMP, but RTMP support is not yet
+implemented in OsmoCam. See [the research notes](docs/VIDEO_QUALITY_RESEARCH.md)
+for protocol evidence and outstanding compatibility questions.

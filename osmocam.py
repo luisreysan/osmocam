@@ -83,8 +83,13 @@ class Outputs:
         self.latency = Latency()
         self._vcam_lock = threading.Lock()   # the decoder thread sends while the main thread may close
         self._closed = False
+        self._native_format = None
 
     def on_frame(self, frame: av.VideoFrame, first_packet: float = 0.0) -> None:
+        native_format = (frame.width, frame.height, frame.format.name)
+        if native_format != self._native_format:
+            self._native_format = native_format
+            log(f"Decoded video: {frame.width}x{frame.height}, pixel format {frame.format.name}")
         if self.use_vcam:
             self._to_vcam(frame)
         if first_packet:
@@ -154,7 +159,7 @@ def fit_i420(frame: av.VideoFrame, width: int, height: int) -> np.ndarray:
     return out.reshape(height * 3 // 2, width)
 
 
-def start_preview(outputs: Outputs, port: int) -> None:
+def start_preview(outputs: Outputs, port: int, quality: int = 80) -> None:
     """A local page (127.0.0.1 only) with the live picture, to check framing without a video-call app."""
     page = (b"<!doctype html><title>OsmoCam</title><body style='margin:0;background:#111;display:grid;"
             b"place-items:center;height:100vh'><img src='/stream' style='max-width:100%;max-height:100vh'>")
@@ -186,7 +191,7 @@ def start_preview(outputs: Outputs, port: int) -> None:
                 if frame is None:
                     continue
                 buffer = io.BytesIO()
-                frame.to_image().save(buffer, "JPEG", quality=80)
+                frame.to_image().save(buffer, "JPEG", quality=quality)
                 jpeg = buffer.getvalue()
                 try:
                     if single:
@@ -236,7 +241,7 @@ async def run(args: argparse.Namespace) -> None:
     decoder = VideoDecoder(outputs.on_frame, stop)
     decoder.start()
     if args.preview_port:
-        start_preview(outputs, args.preview_port)
+        start_preview(outputs, args.preview_port, args.preview_quality)
     registry = CameraRegistry()
     address = args.address or (registry.last_used() or {}).get("address")
     lan = args.network_mode == "lan"
@@ -305,8 +310,8 @@ async def run(args: argparse.Namespace) -> None:
                     frames, video_bytes = decoder.frames, session.stats["video_bytes"]
                     span = now - report[0]
                     median, p95 = outputs.latency.drain()
-                    log(f"{(frames - report[1]) / span:5.1f} fps  {(video_bytes - report[2]) * 8 / span / 1e6:4.1f} Mbit/s  "
-                        f"latency {median:3.0f}/{p95:3.0f} ms (median/p95)  dropped={decoder.dropped} "
+                    log(f"decoded {(frames - report[1]) / span:5.1f} fps  incoming {(video_bytes - report[2]) * 8 / span / 1e6:4.1f} Mbit/s  "
+                        f"first-packet-to-output latency {median:3.0f}/{p95:3.0f} ms (median/p95)  queue_dropped={decoder.dropped} "
                         f"errors={decoder.errors} session={sessions}")
                     report = (now, frames, video_bytes)
             try:
@@ -353,6 +358,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--no-vcam", action="store_true", help="don't send the picture to the virtual camera")
     parser.add_argument("--preview-port", type=int, default=8090, help="port of the preview page (0 = off)")
+    parser.add_argument("--preview-quality", type=int, default=80, help="preview JPEG quality (1-100; default: 80)")
     parser.add_argument("--fps", type=int, default=30, help="frame rate announced to the virtual camera")
     parser.add_argument("--scan", action="store_true", help="list the DJI Osmo cameras nearby and exit")
     parser.add_argument("--address", help="Bluetooth address of the camera, as --scan lists it (default: the one "
@@ -370,6 +376,8 @@ def main() -> None:
     parser.add_argument("--ssid", help="Router Wi-Fi name; omit if camera is already on the LAN")
     parser.add_argument("--password", help="Router Wi-Fi password (may be visible in process arguments; prefer OSMOCAM_WIFI_PASSWORD)")
     args = parser.parse_args()
+    if not 1 <= args.preview_quality <= 100:
+        parser.error("--preview-quality must be between 1 and 100")
     if args.password is not None and (args.network_mode != "lan" or not args.ssid or args.scan):
         parser.error("--password requires LAN mode with --ssid and no --scan")
     if args.network_mode == "lan" and not args.scan:
