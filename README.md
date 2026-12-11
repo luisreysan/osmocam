@@ -216,7 +216,7 @@ for other projects.
 
 ## Privacy
 
-Everything stays on your computer. OsmoCam talks only to the camera and to `127.0.0.1`. The cameras you
+OsmoCam communicates with the camera over your local network and serves the browser preview only on `127.0.0.1`. Experimental RTMP listens on the private address you select. The cameras you
 link (Bluetooth address, name, and the camera's Wi-Fi password) are stored in `cameras.json`, shared
 with Osmo Client:
 
@@ -254,7 +254,7 @@ Third-party notices and credits: [NOTICE.md](NOTICE.md).
 
 The default proprietary Live View remains unchanged. Action 4 tests reported in this
 repository observed HEVC at 1280x720 and about 25 fps; recording format settings do
-not establish the Live View format. The virtual camera currently outputs 1280x720;
+not establish the Live View format. The default virtual camera outputs 1280x720;
 `--fps` sets its advertised frame rate, not the camera encoder. The log reports
 actual decoded dimensions and pixel format, decoded frames per second, incoming
 video bitrate, decoder errors and decoder queue drops. The latency figure starts
@@ -265,6 +265,10 @@ encoding and earlier network delay and is not end-to-end latency.
 valid range 1–100). This affects only the browser preview, not the virtual camera
 or the native camera stream, and can increase CPU and bandwidth use.
 
-External Action 4 experiments report 1080p30 RTMP, but RTMP support is not yet
-implemented in OsmoCam. See [the research notes](docs/VIDEO_QUALITY_RESEARCH.md)
-for protocol evidence and outstanding compatibility questions.
+Experimental Action 4 RTMP can request 480p, 720p or 1080p at 30 fps. It requires
+FFmpeg on PATH, Bluetooth, a private IPv4 address on the computer, and the router
+SSID and password. It uses the camera's Wi-Fi connection and works with an
+Ethernet-only computer; the computer does not need a Wi-Fi adapter. See
+[RTMP setup and validation](docs/RTMP.md) and [protocol research](docs/VIDEO_QUALITY_RESEARCH.md).
+The camera's actual stream properties, startup time and quality remain unverified
+on your camera. RTMP may have substantially higher latency than Live View.

@@ -33,7 +33,7 @@ import av
 import numpy as np
 from bleak.exc import BleakError
 
-from camlink import ble, datalink, models, wifi
+from camlink import ble, datalink, models, wifi, rtmp
 from camlink.registry import DEFAULT_TRANSPORT, CameraRegistry, other_transport
 from camlink.util import fine_timer, log
 from camlink.video import VideoDecoder
@@ -73,9 +73,10 @@ class Latency:
 class Outputs:
     """Sends decoded frames to the virtual camera and keeps the latest one for the preview page."""
 
-    def __init__(self, use_vcam: bool, fps: int) -> None:
+    def __init__(self, use_vcam: bool, fps: int, size: tuple[int, int] = LIVE_VIEW_SIZE) -> None:
         self.use_vcam = use_vcam
         self.fps = fps
+        self.size = size
         self.cam = None
         self.latest: av.VideoFrame | None = None
         self.seq = 0
@@ -107,7 +108,7 @@ class Outputs:
             return
         import pyvirtualcam
 
-        width, height = LIVE_VIEW_SIZE
+        width, height = self.size
         log("Opening the virtual camera...")
         try:
             cam = pyvirtualcam.Camera(width, height, self.fps, fmt=pyvirtualcam.PixelFormat.I420, backend=VCAM_BACKEND)
@@ -159,7 +160,7 @@ def fit_i420(frame: av.VideoFrame, width: int, height: int) -> np.ndarray:
     return out.reshape(height * 3 // 2, width)
 
 
-def start_preview(outputs: Outputs, port: int, quality: int = 80) -> None:
+def start_preview(outputs: Outputs, port: int, quality: int = 80) -> ThreadingHTTPServer:
     """A local page (127.0.0.1 only) with the live picture, to check framing without a video-call app."""
     page = (b"<!doctype html><title>OsmoCam</title><body style='margin:0;background:#111;display:grid;"
             b"place-items:center;height:100vh'><img src='/stream' style='max-width:100%;max-height:100vh'>")
@@ -210,6 +211,7 @@ def start_preview(outputs: Outputs, port: int, quality: int = 80) -> None:
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     threading.Thread(target=server.serve_forever, daemon=True, name="preview").start()
     log(f"Preview: http://127.0.0.1:{port}/")
+    return server
 
 
 async def scan(seconds: float) -> None:
@@ -232,7 +234,91 @@ async def router_password(explicit: str | None) -> str:
     return await asyncio.to_thread(getpass.getpass, "Router Wi-Fi password: ")
 
 
+async def run_rtmp(args: argparse.Namespace) -> None:
+    """Run one experimental Action 4 RTMP session and clean up on every exit."""
+    outputs = Outputs(not args.no_vcam, args.fps,
+                      (1920, 1080) if args.vcam_resolution == "1080p" else LIVE_VIEW_SIZE)
+    receiver = rtmp.Receiver(str(args.rtmp_address), args.rtmp_port, outputs.on_frame)
+    link = ble.BleLink()
+    control = None
+    reader = None
+    preview = None
+    started = time.monotonic()
+    try:
+        await asyncio.to_thread(outputs.open_vcam)
+        if args.preview_port:
+            preview = start_preview(outputs, args.preview_port, args.preview_quality)
+        receiver.start()
+        await asyncio.sleep(0.5)  # allow the listener to bind before the camera publishes
+        if receiver.process.poll() is not None:
+            raise RuntimeError("FFmpeg RTMP listener failed to start; check the address and port")
+        reader = threading.Thread(target=receiver.run, daemon=True, name="rtmp-reader")
+        reader.start()
+        await link.connect(args.address or (CameraRegistry().last_used() or {}).get("address"), args.approve_timeout)
+        if (link.advert or {}).get("model_id") != 0x14:
+            raise RuntimeError("Experimental RTMP mode requires an identified Osmo Action 4")
+        CameraRegistry().remember(link)
+        control = rtmp.StreamControl(link)
+        password = await router_password(args.password)
+        log(f"Requesting Action 4 RTMP {args.resolution} at 30 fps, {args.bitrate} kbit/s; actual stream may differ")
+        try:
+            await control.start(args.ssid, password, receiver.url, args.resolution, 30, args.bitrate)
+        finally:
+            del password
+        waiting_since = time.monotonic()
+        report = (waiting_since, 0, 0)
+        first_frame = False
+        while True:
+            await asyncio.sleep(0.5)
+            now = time.monotonic()
+            if receiver.last_frame and not first_frame:
+                first_frame = True
+                log(f"RTMP startup: {now - started:.1f} s from receiver launch to first decoded frame")
+            if receiver.done.is_set() or receiver.process.poll() is not None:
+                raise RuntimeError("RTMP receiver ended; check camera, firewall and FFmpeg compatibility")
+            if link.disconnected.is_set():
+                raise RuntimeError("Bluetooth disconnected during RTMP streaming")
+            if not first_frame and now - waiting_since > args.rtmp_timeout:
+                raise TimeoutError("RTMP stream did not produce a frame before the startup timeout")
+            if first_frame and now - receiver.last_frame > args.stall:
+                raise TimeoutError("RTMP stream stalled")
+            if args.seconds and now - started >= args.seconds:
+                break
+            if now - report[0] >= args.report:
+                span = now - report[0]
+                log(f"RTMP decoded {(receiver.frames - report[1]) / span:.1f} fps, "
+                    f"video packets {(receiver.bytes - report[2]) * 8 / span / 1e6:.1f} Mbit/s, "
+                    f"decode_errors={receiver.errors}; dropped frames unknown; "
+                    f"reconnect attempts=0; end-to-end latency unavailable")
+                report = (now, receiver.frames, receiver.bytes)
+    finally:
+        if control is not None:
+            try:
+                await control.stop()
+            except Exception:
+                log("Camera did not confirm RTMP stop")
+        receiver.stop()
+        if reader is not None:
+            await asyncio.to_thread(reader.join, 3)
+        outputs.close()
+        if preview is not None:
+            await asyncio.to_thread(preview.shutdown)
+            preview.server_close()
+        if control is not None and control.join_attempted:
+            try:
+                if not await link.use_own_wifi():
+                    log("Camera did not confirm restoration of its access point")
+            except Exception:
+                log("Could not restore camera access point")
+        with contextlib.suppress(Exception):
+            await link.close()
+        log(f"RTMP stopped. frames={receiver.frames} decode_errors={receiver.errors}")
+
+
 async def run(args: argparse.Namespace) -> None:
+    if getattr(args, "stream_mode", "liveview") == "rtmp":
+        await run_rtmp(args)
+        return
     if sys.platform != "win32":      # `kill` stops like Ctrl+C (on Linux, BlueZ would keep the camera's link)
         asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
     stop = threading.Event()
@@ -240,8 +326,9 @@ async def run(args: argparse.Namespace) -> None:
     await asyncio.to_thread(outputs.open_vcam)
     decoder = VideoDecoder(outputs.on_frame, stop)
     decoder.start()
+    preview = None
     if args.preview_port:
-        start_preview(outputs, args.preview_port, args.preview_quality)
+        preview = start_preview(outputs, args.preview_port, args.preview_quality)
     registry = CameraRegistry()
     address = args.address or (registry.last_used() or {}).get("address")
     lan = args.network_mode == "lan"
@@ -339,6 +426,9 @@ async def run(args: argparse.Namespace) -> None:
         stop.set()
         decoder.join(timeout=2)
         outputs.close()
+        if preview is not None:
+            await asyncio.to_thread(preview.shutdown)
+            preview.server_close()
         if joined:
             await asyncio.to_thread(wifi.restore, home, args.interface)
         if link is not None:
@@ -360,6 +450,13 @@ def main() -> None:
     parser.add_argument("--preview-port", type=int, default=8090, help="port of the preview page (0 = off)")
     parser.add_argument("--preview-quality", type=int, default=80, help="preview JPEG quality (1-100; default: 80)")
     parser.add_argument("--fps", type=int, default=30, help="frame rate announced to the virtual camera")
+    parser.add_argument("--stream-mode", choices=("liveview", "rtmp"), default="liveview", help="video transport (RTMP is experimental, Action 4 only)")
+    parser.add_argument("--resolution", choices=("480p", "720p", "1080p"), default="1080p", help="requested RTMP camera resolution")
+    parser.add_argument("--bitrate", type=int, default=6000, help="requested RTMP video bitrate in kbit/s")
+    parser.add_argument("--rtmp-address", type=ipaddress.IPv4Address, help="private IPv4 address of this computer for the RTMP listener")
+    parser.add_argument("--rtmp-port", type=int, default=1935, help="RTMP listener port")
+    parser.add_argument("--rtmp-timeout", type=float, default=30, help="seconds to wait for the first decoded RTMP frame")
+    parser.add_argument("--vcam-resolution", choices=("720p", "1080p"), default="720p", help="RTMP virtual camera output resolution")
     parser.add_argument("--scan", action="store_true", help="list the DJI Osmo cameras nearby and exit")
     parser.add_argument("--address", help="Bluetooth address of the camera, as --scan lists it (default: the one "
                                           "used last, else the first DJI Osmo found)")
@@ -378,6 +475,16 @@ def main() -> None:
     args = parser.parse_args()
     if not 1 <= args.preview_quality <= 100:
         parser.error("--preview-quality must be between 1 and 100")
+    if args.fps <= 0 or args.report <= 0 or args.stall <= 0:
+        parser.error("--fps, --report and --stall must be positive")
+    if args.stream_mode == "rtmp":
+        private_nets = tuple(ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+        if args.scan or args.network_mode != "lan" or not args.ssid or args.rtmp_address is None:
+            parser.error("RTMP requires LAN mode, --ssid and --rtmp-address")
+        if not any(args.rtmp_address in n for n in private_nets):
+            parser.error("--rtmp-address must be a private LAN IPv4 address")
+        if not 1 <= args.rtmp_port <= 65535 or not 1 <= args.bitrate <= 65535 or args.rtmp_timeout <= 0:
+            parser.error("invalid RTMP port, bitrate or startup timeout")
     if args.password is not None and (args.network_mode != "lan" or not args.ssid or args.scan):
         parser.error("--password requires LAN mode with --ssid and no --scan")
     if args.network_mode == "lan" and not args.scan:
@@ -398,6 +505,9 @@ def main() -> None:
         sys.exit(1)
     except wifi.WifiError as error:
         log(f"Could not connect over Wi-Fi: {error}")
+        sys.exit(1)
+    except (RuntimeError, TimeoutError, OSError) as error:
+        log(f"Session failed: {error}")
         sys.exit(1)
 
 
