@@ -10,7 +10,7 @@
 [![Tested with Osmo Nano · Pocket 3 · Action 4](https://img.shields.io/badge/tested%20with-Osmo%20Nano%20%C2%B7%20Pocket%203%20%C2%B7%20Action%204-1a8f42?style=for-the-badge)](#compatibility)
 [![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-Ko--fi-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/luisreysan)
 
-**[Compatibility](#compatibility)** &nbsp;·&nbsp; **[Requirements](#requirements)** &nbsp;·&nbsp; **[Install](#install-and-run)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Troubleshooting](#troubleshooting)** &nbsp;·&nbsp; **[Osmo Client](https://github.com/luisreysan/osmo-client)**
+**[Compatibility](#compatibility)** &nbsp;·&nbsp; **[Requirements](#requirements)** &nbsp;·&nbsp; **[Install](#install-and-run)** &nbsp;·&nbsp; **[Studio](#osmocam-studio)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Troubleshooting](#troubleshooting)** &nbsp;·&nbsp; **[Osmo Client](https://github.com/luisreysan/osmo-client)**
 
 </div>
 
@@ -50,32 +50,21 @@ companion app, **[Osmo Client](https://github.com/luisreysan/osmo-client)**.
 
 ## OsmoCam Studio
 
-Start the local graphical interface from the repository folder.
+Launch the browser interface from the OsmoCam folder.
 
-```powershell
-.\osmocam.ps1 --studio
-```
+- **Windows** — run `.\osmocam.bat --studio`.
+- **macOS and Linux** — run `sh osmocam.sh --studio`.
 
-On macOS and Linux, run `./osmocam.sh --studio`. The app opens in your browser at
-`http://127.0.0.1:8765/`. Use `--studio-port 0` to choose an available port.
+Studio opens at <http://127.0.0.1:8765/>. Click **Scan**, choose your camera, then
+click **Start stream**. Use **Live View** for a responsive preview or **RTMP**
+for up to 1080p on the Osmo Action 4 (requires FFmpeg and a local network).
 
-- Use **Scan** to discover a nearby camera. Choose **Live View** for a more
-  responsive preview or **RTMP** for an Osmo Action 4 with FFmpeg and a LAN setup.
-- Select **Local network (LAN)** when the PC is on Ethernet and the camera joins
-  the router's Wi-Fi. On Windows, Studio can locate the selected camera on the
-  directly connected LAN. Enter its IPv4 address manually if discovery fails
-  or if you use another OS. If the camera is already on the LAN, Live View can
-  start without an SSID. For RTMP, enter
-  the router's Wi-Fi details. Studio selects the PC address from the route to
-  the camera and also accepts an explicit IPv4 address.
-- Studio remembers session settings locally. **Remember Wi-Fi password in system
-  vault** stores the network password in Windows Credential Manager, macOS
-  Keychain, or Linux Secret Service. Leave the password field empty to reuse it.
-- Use **Virtual camera** to send the same session to OBS Virtual Camera on
-  Windows and macOS, or v4l2loopback on Linux. The monitor reports the video
-  actually received and the journal records session events.
-- **Stop** ends the camera session and restores networking where applicable.
-  **Quit Studio** closes the local application.
+If your computer uses Ethernet, select **Local network (LAN)**. On Windows, leave
+the camera IP blank for automatic discovery. Studio remembers your settings
+and can save the Wi-Fi password in your system's credential store.
+
+Enable **Virtual camera** to use the feed in compatible apps, or watch it in the
+Studio preview. **Stop** ends the stream and **Quit Studio** closes the app.
 
 ## Compatibility
 
