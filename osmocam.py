@@ -79,6 +79,7 @@ class Outputs:
         self.size = size
         self.cam = None
         self.latest: av.VideoFrame | None = None
+        self.last_image = 0.0
         self.seq = 0
         self.cond = threading.Condition()
         self.latency = Latency()
@@ -97,6 +98,7 @@ class Outputs:
             self.latency.add((time.perf_counter() - first_packet) * 1000)
         with self.cond:
             self.latest = frame
+            self.last_image = time.monotonic()
             self.seq += 1
             self.cond.notify_all()
 
@@ -234,10 +236,23 @@ async def router_password(explicit: str | None) -> str:
     return await asyncio.to_thread(getpass.getpass, "Router Wi-Fi password: ")
 
 
-async def run_rtmp(args: argparse.Namespace) -> None:
+async def finish_thread_call(function, *args):
+    """Wait for an OS operation to finish before cancelling its caller."""
+    worker = asyncio.create_task(asyncio.to_thread(function, *args))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        with contextlib.suppress(Exception):
+            await worker
+        raise
+
+
+async def run_rtmp(args: argparse.Namespace, monitor=None) -> None:
     """Run one experimental Action 4 RTMP session and clean up on every exit."""
     outputs = Outputs(not args.no_vcam, args.fps,
                       (1920, 1080) if args.vcam_resolution == "1080p" else LIVE_VIEW_SIZE)
+    if monitor is not None:
+        monitor.outputs = outputs
     receiver = rtmp.Receiver(str(args.rtmp_address), args.rtmp_port, outputs.on_frame)
     link = ble.BleLink()
     control = None
@@ -245,7 +260,7 @@ async def run_rtmp(args: argparse.Namespace) -> None:
     preview = None
     started = time.monotonic()
     try:
-        await asyncio.to_thread(outputs.open_vcam)
+        await finish_thread_call(outputs.open_vcam)
         if args.preview_port:
             preview = start_preview(outputs, args.preview_port, args.preview_quality)
         receiver.start()
@@ -286,6 +301,9 @@ async def run_rtmp(args: argparse.Namespace) -> None:
                 break
             if now - report[0] >= args.report:
                 span = now - report[0]
+                if monitor is not None:
+                    monitor.report(receiver.codec_name, (receiver.frames - report[1]) / span,
+                                   (receiver.bytes - report[2]) * 8 / span / 1e6)
                 log(f"RTMP decoded {(receiver.frames - report[1]) / span:.1f} fps, "
                     f"video packets {(receiver.bytes - report[2]) * 8 / span / 1e6:.1f} Mbit/s, "
                     f"decode_errors={receiver.errors}; dropped frames unknown; "
@@ -315,20 +333,18 @@ async def run_rtmp(args: argparse.Namespace) -> None:
         log(f"RTMP stopped. frames={receiver.frames} decode_errors={receiver.errors}")
 
 
-async def run(args: argparse.Namespace) -> None:
+async def run(args: argparse.Namespace, monitor=None) -> None:
     if getattr(args, "stream_mode", "liveview") == "rtmp":
-        await run_rtmp(args)
+        await run_rtmp(args, monitor)
         return
-    if sys.platform != "win32":      # `kill` stops like Ctrl+C (on Linux, BlueZ would keep the camera's link)
+    if sys.platform != "win32" and monitor is None:
         asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
     stop = threading.Event()
     outputs = Outputs(not args.no_vcam, args.fps)
-    await asyncio.to_thread(outputs.open_vcam)
+    if monitor is not None:
+        monitor.outputs = outputs
     decoder = VideoDecoder(outputs.on_frame, stop)
-    decoder.start()
     preview = None
-    if args.preview_port:
-        preview = start_preview(outputs, args.preview_port, args.preview_quality)
     registry = CameraRegistry()
     address = args.address or (registry.last_used() or {}).get("address")
     lan = args.network_mode == "lan"
@@ -347,11 +363,20 @@ async def run(args: argparse.Namespace) -> None:
 
     async def pair() -> ble.BleLink:
         new = ble.BleLink()
-        await new.connect(address, args.approve_timeout)
+        try:
+            await new.connect(address, args.approve_timeout)
+        except (Exception, asyncio.CancelledError):
+            with contextlib.suppress(Exception):
+                await new.close()
+            raise
         registry.remember(new)
         return new
 
+    decoder.start()
     try:
+        await finish_thread_call(outputs.open_vcam)
+        if args.preview_port:
+            preview = start_preview(outputs, args.preview_port, args.preview_quality)
         link = await pair()
         address = link.address
         if lan and args.ssid:
@@ -359,6 +384,11 @@ async def run(args: argparse.Namespace) -> None:
             station_attempted = True
             await link.join_network(args.ssid, password)
             del password
+        if lan and not args.camera_ip and monitor is not None:
+            args.camera_ip = await monitor.resolve_camera(link)
+            if not args.camera_ip:
+                raise RuntimeError("The camera could not be located on this LAN. Enter its IP address under Network.")
+            registry.set_host(link.address, args.camera_ip)
         sessions = 0
         while not time_up():
             sessions += 1
@@ -373,7 +403,7 @@ async def run(args: argparse.Namespace) -> None:
             ssid, password = camera.get("ssid"), camera.get("password")
             if not lan:
                 joined = True
-                await asyncio.to_thread(wifi.join, ssid, password, args.join_timeout, args.interface)
+                await finish_thread_call(wifi.join, ssid, password, args.join_timeout, args.interface)
             host = args.camera_ip if lan else datalink.CAMERA_HOST
             transport = camera.get("transport") or dict(DEFAULT_TRANSPORT)
             if transport.get("poke", True):
@@ -397,6 +427,9 @@ async def run(args: argparse.Namespace) -> None:
                     frames, video_bytes = decoder.frames, session.stats["video_bytes"]
                     span = now - report[0]
                     median, p95 = outputs.latency.drain()
+                    if monitor is not None:
+                        monitor.report(decoder.codec_name, (frames - report[1]) / span,
+                                       (video_bytes - report[2]) * 8 / span / 1e6)
                     log(f"decoded {(frames - report[1]) / span:5.1f} fps  incoming {(video_bytes - report[2]) * 8 / span / 1e6:4.1f} Mbit/s  "
                         f"first-packet-to-output latency {median:3.0f}/{p95:3.0f} ms (median/p95)  queue_dropped={decoder.dropped} "
                         f"errors={decoder.errors} session={sessions}")
@@ -443,8 +476,7 @@ async def run(args: argparse.Namespace) -> None:
         log(f"Stopped. frames={decoder.frames} decode_errors={decoder.errors}")
 
 
-def main() -> None:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--no-vcam", action="store_true", help="don't send the picture to the virtual camera")
     parser.add_argument("--preview-port", type=int, default=8090, help="port of the preview page (0 = off)")
@@ -472,7 +504,24 @@ def main() -> None:
     parser.add_argument("--camera-ip", type=ipaddress.IPv4Address, help="Camera IPv4 address on the LAN")
     parser.add_argument("--ssid", help="Router Wi-Fi name; omit if camera is already on the LAN")
     parser.add_argument("--password", help="Router Wi-Fi password (may be visible in process arguments; prefer OSMOCAM_WIFI_PASSWORD)")
+    parser.add_argument("--studio", action="store_true", help="open the local OsmoCam Studio interface")
+    parser.add_argument("--studio-port", type=int, default=8765, help="local Studio port (0 selects an available port)")
+    return parser
+
+
+def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    parser = build_parser()
     args = parser.parse_args()
+    if args.studio:
+        if not 0 <= args.studio_port <= 65535:
+            parser.error("--studio-port must be between 0 and 65535")
+        from camlink.studio_server import launch
+        try:
+            launch(sys.modules[__name__], args.studio_port)
+        except OSError as error:
+            parser.exit(1, f"OsmoCam Studio: {error}\n")
+        return
     if not 1 <= args.preview_quality <= 100:
         parser.error("--preview-quality must be between 1 and 100")
     if args.fps <= 0 or args.report <= 0 or args.stall <= 0:

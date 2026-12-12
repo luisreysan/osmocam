@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en" data-phase="idle">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>OsmoCam Studio</title>
+    <link rel="stylesheet" href="/studio.css">
+    <script defer src="/studio.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>OsmoCam <span class="brand-edition">Studio</span></span>
+        </div>
+        <div class="connection-badge">
+          <span class="connection-dot" aria-hidden="true"></span>
+          <span id="phase-label">Offline</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="monitor" aria-labelledby="monitor-title">
+        <header class="monitor-heading">
+          <div class="monitor-title-row">
+            <h1 id="monitor-title">Video Monitor</h1>
+            <a class="settings-link" href="#session-title">Settings</a>
+          </div>
+          <p id="status-message" role="status">Ready to start a session.</p>
+        </header>
+
+        <section class="preview-panel" aria-label="Camera preview">
+          <div class="monitor-toolbar">
+            <span class="monitor-source">
+              <span class="source-icon" aria-hidden="true"></span>
+              Preview
+            </span>
+            <button type="button" class="icon-button" id="fullscreen-button" aria-label="Full screen" title="Full screen" disabled>
+              <span class="fullscreen-icon" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div class="preview-stage" id="preview-stage">
+            <img id="preview-image" alt="Camera video feed" hidden>
+            <div class="preview-placeholder" id="preview-placeholder">
+              <span class="frame-corner top-left" aria-hidden="true"></span>
+              <span class="frame-corner top-right" aria-hidden="true"></span>
+              <span class="frame-corner bottom-left" aria-hidden="true"></span>
+              <span class="frame-corner bottom-right" aria-hidden="true"></span>
+              <div class="preview-empty">
+                <span class="preview-mark" aria-hidden="true"><span></span></span>
+                <h2 id="preview-title">Waiting for video</h2>
+                <p id="preview-description">Turn on the camera, configure the session, and start the stream.</p>
+              </div>
+            </div>
+          </div>
+          <dl class="telemetry" aria-label="Incoming stream metrics">
+            <div>
+              <dt>Incoming resolution</dt>
+              <dd id="signal-resolution">—</dd>
+            </div>
+            <div>
+              <dt>Codec</dt>
+              <dd id="signal-codec">—</dd>
+            </div>
+            <div>
+              <dt>Decoded frame rate</dt>
+              <dd id="signal-fps">—</dd>
+            </div>
+            <div>
+              <dt>Incoming bitrate</dt>
+              <dd id="signal-bitrate">—</dd>
+            </div>
+          </dl>
+        </section>
+
+        <details class="diagnostics">
+          <summary><span class="terminal-icon" aria-hidden="true">&gt;_</span> Session log</summary>
+          <pre id="session-logs" tabindex="0" aria-label="Diagnostic messages">Session events will appear here.</pre>
+        </details>
+      </section>
+
+      <aside class="session-panel" aria-labelledby="session-title">
+        <header class="session-heading">
+          <h2 id="session-title" tabindex="-1">Session</h2>
+        </header>
+
+        <form id="session-form" method="post" action="/api/start">
+          <fieldset class="control-group">
+            <legend>Camera</legend>
+            <div class="camera-controls">
+              <label class="sr-only" for="camera-address">Bluetooth camera</label>
+              <select id="camera-address" name="address">
+                <option value="">Default camera</option>
+              </select>
+              <button type="button" class="button button-secondary" id="scan-button" disabled>Scan</button>
+            </div>
+          </fieldset>
+
+          <fieldset class="control-group">
+            <legend>Stream mode</legend>
+            <div class="mode-options">
+              <label class="mode-option">
+                <input type="radio" name="mode" value="liveview" checked>
+                <span class="mode-card">
+                  <span class="mode-title">Live View</span>
+                  <span class="mode-description">Responsive preview</span>
+                </span>
+              </label>
+              <label class="mode-option">
+                <input type="radio" name="mode" value="rtmp">
+                <span class="mode-card">
+                  <span class="mode-title">RTMP</span>
+                  <span class="mode-description">Up to 1080p</span>
+                </span>
+              </label>
+            </div>
+            <p class="field-hint" data-show-rtmp hidden>Experimental RTMP support for Osmo Action 4 only.</p>
+            <div class="field-grid" data-show-rtmp hidden>
+              <label class="field">
+                <span>Requested resolution</span>
+                <select name="resolution">
+                  <option value="1080p" selected>1080p</option>
+                  <option value="720p">720p</option>
+                  <option value="480p">480p</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Bitrate (kbps)</span>
+                <input type="number" name="bitrate" min="1" max="65535" step="1" value="6000">
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="control-group">
+            <legend>Network</legend>
+            <label class="field">
+              <span>Connection mode</span>
+              <select name="network">
+                <option value="direct" selected>Direct camera Wi-Fi</option>
+                <option value="lan">Local network (LAN)</option>
+              </select>
+            </label>
+            <p class="field-hint" id="network-hint">If your PC uses Ethernet, select Local network.</p>
+            <div class="field-stack" data-show-lan hidden>
+              <div class="field-grid">
+                <label class="field">
+                  <span>Camera IP address <span id="camera-ip-optional" class="field-qualifier">(optional)</span></span>
+                  <input type="text" name="camera_ip" inputmode="decimal" placeholder="Automatic" spellcheck="false" aria-describedby="camera-ip-hint">
+                </label>
+                <label class="field">
+                  <span>Wi-Fi network name</span>
+                  <input type="text" name="ssid" spellcheck="false">
+                </label>
+              </div>
+              <p class="field-hint" id="camera-ip-hint">You can leave this blank. Studio looks for your camera when you start the stream.</p>
+              <label class="field">
+                <span>Wi-Fi password</span>
+                <input type="password" name="password" autocomplete="off" aria-describedby="password-hint">
+              </label>
+              <label class="field-hint">
+                <input type="checkbox" name="remember_password" checked> Remember Wi-Fi password in system vault
+              </label>
+              <p class="field-hint" id="password-hint">Enter your Wi-Fi password once to save it.</p>
+              <button type="button" class="text-button" id="change-password" hidden>Use a different password</button>
+              <label class="field" data-show-rtmp hidden>
+                <span>PC IP address</span>
+                <input type="text" name="rtmp_address" inputmode="decimal" placeholder="Automatic" spellcheck="false">
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="control-group output-group">
+            <legend>Video output</legend>
+            <label class="output-control">
+              <span>
+                <span class="output-title">Virtual camera <span id="signal-vcam" class="output-status"></span></span>
+                <span class="field-hint">Use OsmoCam as a webcam in compatible apps.</span>
+              </span>
+              <input class="switch" type="checkbox" name="virtual_camera" checked>
+            </label>
+          </fieldset>
+
+          <footer class="session-actions">
+            <p id="action-error" class="action-error" role="alert" hidden></p>
+            <div class="action-buttons">
+              <button type="submit" class="button button-primary" id="start-button" disabled>
+                <span class="play-icon" aria-hidden="true"></span>
+                Start stream
+              </button>
+              <button type="button" class="button button-secondary" id="stop-button" disabled>
+                <span class="stop-icon" aria-hidden="true"></span>
+                Stop
+              </button>
+            </div>
+            <button type="button" class="quit-button" id="quit-button" disabled>Quit Studio</button>
+          </footer>
+        </form>
+      </aside>
+    </main>
+  </body>
+</html>

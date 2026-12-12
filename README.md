@@ -48,6 +48,35 @@ without opening a video-call app.
 Want to take photos, change modes, ISO and formats, or download your files to your computer? See the
 companion app, **[Osmo Client](https://github.com/luisreysan/osmo-client)**.
 
+## OsmoCam Studio
+
+Start the local graphical interface from the repository folder.
+
+```powershell
+.\osmocam.ps1 --studio
+```
+
+On macOS and Linux, run `./osmocam.sh --studio`. The app opens in your browser at
+`http://127.0.0.1:8765/`. Use `--studio-port 0` to choose an available port.
+
+- Use **Scan** to discover a nearby camera. Choose **Live View** for a more
+  responsive preview or **RTMP** for an Osmo Action 4 with FFmpeg and a LAN setup.
+- Select **Local network (LAN)** when the PC is on Ethernet and the camera joins
+  the router's Wi-Fi. On Windows, Studio can locate the selected camera on the
+  directly connected LAN. Enter its IPv4 address manually if discovery fails
+  or if you use another OS. If the camera is already on the LAN, Live View can
+  start without an SSID. For RTMP, enter
+  the router's Wi-Fi details. Studio selects the PC address from the route to
+  the camera and also accepts an explicit IPv4 address.
+- Studio remembers session settings locally. **Remember Wi-Fi password in system
+  vault** stores the network password in Windows Credential Manager, macOS
+  Keychain, or Linux Secret Service. Leave the password field empty to reuse it.
+- Use **Virtual camera** to send the same session to OBS Virtual Camera on
+  Windows and macOS, or v4l2loopback on Linux. The monitor reports the video
+  actually received and the journal records session events.
+- **Stop** ends the camera session and restores networking where applicable.
+  **Quit Studio** closes the local application.
+
 ## Compatibility
 
 Every DJI Osmo Pocket and Osmo Action, and whether it works with OsmoCam. **Should work** means the camera
