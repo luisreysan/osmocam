@@ -6,10 +6,12 @@ const fields = form.elements;
 const scanButton = byId("scan-button");
 const startButton = byId("start-button");
 const stopButton = byId("stop-button");
+const monitorStopButton = byId("monitor-stop-button");
 const quitButton = byId("quit-button");
 const changePassword = byId("change-password");
 const fullscreenButton = byId("fullscreen-button");
-const previewStage = byId("preview-stage");
+const previewDisplay = byId("preview-display");
+const status = byId("status-message");
 const previewImage = byId("preview-image");
 const previewPlaceholder = byId("preview-placeholder");
 const logPanel = byId("session-logs");
@@ -209,13 +211,14 @@ function render() {
   document.documentElement.dataset.phase = phase;
   const phaseLabel = byId("phase-label");
   if (phaseLabel.textContent !== phaseLabels[phase]) phaseLabel.textContent = phaseLabels[phase] || phaseLabels.idle;
-  const status = byId("status-message");
   const statusText = connectionMessage || message || phaseLabels[phase];
   if (status.textContent !== statusText) status.textContent = statusText;
   configureFields(!canConfigure || actionPending);
   scanButton.disabled = !canConfigure || actionPending;
   startButton.disabled = !canConfigure || actionPending;
   stopButton.disabled = !canStop || actionPending;
+  monitorStopButton.hidden = !canStop;
+  monitorStopButton.disabled = stopButton.disabled;
   quitButton.disabled = closed || phase === "offline" || actionPending;
   renderCameras(state.cameras || []);
   renderTelemetry();
@@ -243,6 +246,7 @@ async function request(path, options) {
 async function poll() {
   if (actionPending) return;
   const requestedRevision = revision;
+  const wasStopping = state.phase === "stopping";
   try {
     const next = await request("/api/state");
     if (requestedRevision !== revision || actionPending) return;
@@ -259,15 +263,27 @@ async function poll() {
     connectionMessage = "Could not reach OsmoCam. Retrying.";
   }
   render();
+  if (wasStopping && !startButton.disabled && document.activeElement === status) {
+    startButton.focus();
+  }
 }
 
 async function command(path, body = {}, onSuccess) {
   if (actionPending) return;
+  const previousFocus = document.activeElement;
   window.clearTimeout(pollTimer);
   revision += 1;
+  const commandRevision = revision;
   actionPending = true;
   showActionError();
   render();
+  // Park focus while controls are locked, then restore it only if the user has left it there.
+  const displacedFocus = previousFocus !== document.body && (
+    document.activeElement === document.body ||
+    (document.activeElement === previousFocus && previousFocus.matches(":disabled"))
+  );
+  const focusAnchor = document.fullscreenElement === previewDisplay ? fullscreenButton : status;
+  if (displacedFocus) focusAnchor.focus({ preventScroll: true });
   try {
     await request(path, {
       method: "POST",
@@ -283,6 +299,16 @@ async function command(path, body = {}, onSuccess) {
     actionPending = false;
     if (closed) render();
     else await schedulePoll();
+    if (commandRevision === revision && displacedFocus && document.activeElement === focusAnchor) {
+      if (previousFocus.getClientRects().length && !previousFocus.disabled) {
+        previousFocus.focus();
+      } else if (path === "/api/start" && !stopButton.disabled) {
+        const nextControl = monitorStopButton.getClientRects().length ? monitorStopButton : stopButton;
+        nextControl.focus();
+      } else if (path === "/api/stop" && focusAnchor === status && !startButton.disabled) {
+        startButton.focus();
+      }
+    }
   }
 }
 
@@ -327,6 +353,7 @@ form.addEventListener("submit", (event) => {
 });
 scanButton.addEventListener("click", () => { void command("/api/scan"); });
 stopButton.addEventListener("click", () => { void command("/api/stop"); });
+monitorStopButton.addEventListener("click", () => { void command("/api/stop"); });
 quitButton.addEventListener("click", () => {
   const active = ["starting", "live", "stopping"].includes(state.phase);
   if (active && !window.confirm("Stop the camera session and quit Studio?")) return;
@@ -349,17 +376,20 @@ if (fullscreenButton) {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
       } else {
-        await previewStage.requestFullscreen();
+        await previewDisplay.requestFullscreen();
       }
     } catch {
       showActionError("Full screen is unavailable in this browser.");
     }
   });
   document.addEventListener("fullscreenchange", () => {
-    const fullscreen = document.fullscreenElement === previewStage;
-    fullscreenButton.setAttribute("aria-label", fullscreen ? "Exit full screen" : "Full screen");
-    fullscreenButton.setAttribute("aria-pressed", String(fullscreen));
+    const fullscreen = document.fullscreenElement === previewDisplay;
+    const label = fullscreen ? "Exit full screen" : "Full screen";
+    fullscreenButton.setAttribute("aria-label", label);
+    fullscreenButton.title = label;
     renderPreview();
+    if (fullscreenButton.disabled) status.focus();
+    else fullscreenButton.focus();
   });
 }
 

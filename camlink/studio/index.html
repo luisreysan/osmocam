@@ -29,30 +29,36 @@
             <h1 id="monitor-title">Video Monitor</h1>
             <a class="settings-link" href="#session-title">Settings</a>
           </div>
-          <p id="status-message" role="status">Ready to start a session.</p>
+          <p id="status-message" role="status" tabindex="-1">Ready to start a session.</p>
         </header>
 
         <section class="preview-panel" aria-label="Camera preview">
-          <div class="monitor-toolbar">
-            <span class="monitor-source">
-              <span class="source-icon" aria-hidden="true"></span>
-              Preview
-            </span>
-            <button type="button" class="icon-button" id="fullscreen-button" aria-label="Full screen" title="Full screen" disabled>
-              <span class="fullscreen-icon" aria-hidden="true"></span>
-            </button>
-          </div>
-          <div class="preview-stage" id="preview-stage">
-            <img id="preview-image" alt="Camera video feed" hidden>
-            <div class="preview-placeholder" id="preview-placeholder">
-              <span class="frame-corner top-left" aria-hidden="true"></span>
-              <span class="frame-corner top-right" aria-hidden="true"></span>
-              <span class="frame-corner bottom-left" aria-hidden="true"></span>
-              <span class="frame-corner bottom-right" aria-hidden="true"></span>
-              <div class="preview-empty">
-                <span class="preview-mark" aria-hidden="true"><span></span></span>
-                <h2 id="preview-title">Waiting for video</h2>
-                <p id="preview-description">Turn on the camera, configure the session, and start the stream.</p>
+          <div class="preview-display" id="preview-display">
+            <div class="monitor-toolbar">
+              <span class="monitor-source">
+                <span class="source-icon" aria-hidden="true"></span>
+                Preview
+              </span>
+              <div class="monitor-actions">
+                <button type="button" class="button button-secondary monitor-stop" id="monitor-stop-button" aria-label="Stop stream" hidden>Stop</button>
+                <button type="button" class="icon-button" id="fullscreen-button" aria-label="Full screen" title="Full screen" disabled>
+                  <span class="fullscreen-icon" aria-hidden="true"></span>
+                <span class="fullscreen-exit-label" aria-hidden="true">Exit full screen</span>
+                </button>
+              </div>
+            </div>
+            <div class="preview-stage" id="preview-stage">
+              <img id="preview-image" alt="Camera video feed" hidden>
+              <div class="preview-placeholder" id="preview-placeholder">
+                <span class="frame-corner top-left" aria-hidden="true"></span>
+                <span class="frame-corner top-right" aria-hidden="true"></span>
+                <span class="frame-corner bottom-left" aria-hidden="true"></span>
+                <span class="frame-corner bottom-right" aria-hidden="true"></span>
+                <div class="preview-empty">
+                  <span class="preview-mark" aria-hidden="true"><span></span></span>
+                  <h2 id="preview-title">Waiting for video</h2>
+                  <p id="preview-description">Turn on the camera, configure the session, and start the stream.</p>
+                </div>
               </div>
             </div>
           </div>
