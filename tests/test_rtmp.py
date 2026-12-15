@@ -148,10 +148,32 @@ class FailureCleanupTests(unittest.IsolatedAsyncioTestCase):
 class SessionCleanupTests(unittest.IsolatedAsyncioTestCase):
     """Check orchestration cleanup when camera initialization fails."""
 
+    async def test_cli_registers_sigterm_before_rtmp_but_studio_owns_its_handler(self):
+        import asyncio
+        import signal
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import osmocam
+
+        async def run_rtmp(args, monitor):
+            if monitor is None:
+                register.assert_called_once_with(signal.SIGTERM, asyncio.current_task().cancel)
+            else:
+                register.assert_not_called()
+
+        with (patch.object(asyncio.get_running_loop(), "add_signal_handler") as register,
+              patch.object(osmocam.sys, "platform", "linux"),
+              patch.object(osmocam, "run_rtmp", run_rtmp)):
+            args = SimpleNamespace(stream_mode="rtmp")
+            await osmocam.run(args)
+            register.reset_mock()
+            await osmocam.run(args, monitor=object())
+
     async def test_failed_configuration_releases_receiver_and_restores_camera(self):
         """A join failure stops the receiver, restores the camera AP and closes BLE."""
         import argparse
         import contextlib
+        import threading
         from unittest.mock import patch, MagicMock, AsyncMock
         import osmocam
         args = argparse.Namespace(no_vcam=True, fps=30, vcam_resolution='1080p', rtmp_address='192.168.1.2', rtmp_port=1935, preview_port=0, preview_quality=80, address='AA', approve_timeout=1, password='secret', ssid='router', resolution='1080p', bitrate=6000)
@@ -161,6 +183,8 @@ class SessionCleanupTests(unittest.IsolatedAsyncioTestCase):
             receiver = stack.enter_context(patch('osmocam.rtmp.Receiver')).return_value
             receiver.process.poll.return_value = None
             receiver.frames = receiver.errors = 0
+            stop_threads = []
+            receiver.stop.side_effect = lambda: stop_threads.append(threading.current_thread())
             link = stack.enter_context(patch('osmocam.ble.BleLink')).return_value
             link.advert = {'model_id': 0x14}
             link.connect = AsyncMock()
@@ -174,6 +198,7 @@ class SessionCleanupTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, 'join failed'):
                 await osmocam.run_rtmp(args)
             receiver.stop.assert_called_once()
+            self.assertIsNot(stop_threads[0], threading.current_thread())
             outputs.close.assert_called_once()
             control.stop.assert_awaited_once()
             link.use_own_wifi.assert_awaited_once()

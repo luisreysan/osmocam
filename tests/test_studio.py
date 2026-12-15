@@ -9,6 +9,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
 import av
 
@@ -19,6 +20,69 @@ from camlink.studio_profile import StudioProfile
 
 
 class StudioTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stopping_waits_for_profile_write_before_another_start(self):
+        writing = threading.Event()
+        release_write = threading.Event()
+        profile = Mock()
+        profile.load.return_value = {}
+
+        def save(settings):
+            if settings["address"] == "first":
+                writing.set()
+                if not release_write.wait(timeout=5):
+                    raise TimeoutError("Test did not release first profile write")
+
+        profile.save.side_effect = save
+        app = SimpleNamespace(build_parser=osmocam.build_parser, run=AsyncMock(),
+                              finish_thread_call=osmocam.finish_thread_call)
+        studio = Studio(app, profile)
+        try:
+            studio.command("start", {"address": "first"})
+            first = studio.task
+            self.assertTrue(await asyncio.to_thread(writing.wait, 2))
+            studio.command("stop", {})
+            try:
+                await asyncio.wait_for(asyncio.shield(first), timeout=0.1)
+            except asyncio.TimeoutError:
+                pass
+            self.assertEqual(studio.state()["phase"], "stopping")
+            with self.assertRaisesRegex(RuntimeError, "current operation"):
+                studio.command("start", {"address": "second"})
+            release_write.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(first, timeout=2)
+            studio.command("start", {"address": "second"})
+            await asyncio.wait_for(studio.task, timeout=2)
+            self.assertEqual([call.args[0]["address"] for call in profile.save.call_args_list],
+                             ["first", "second"])
+        finally:
+            release_write.set()
+            await studio.shutdown_session()
+            studio.close()
+
+    async def test_failed_password_removal_preserves_saved_profile(self):
+        profile = Mock()
+        profile.load.return_value = {"ssid": "Demo", "password_saved": True}
+        profile.store_password.side_effect = RuntimeError("vault locked")
+        app = SimpleNamespace(build_parser=osmocam.build_parser, run=AsyncMock(),
+                              finish_thread_call=osmocam.finish_thread_call)
+        studio = Studio(app, profile)
+        self.addCleanup(studio.close)
+        studio.command("start", {"network": "lan", "ssid": "Demo", "remember_password": False})
+        with self.assertRaisesRegex(RuntimeError, "Could not remove the saved Wi-Fi password"):
+            await asyncio.wait_for(studio.task, timeout=2)
+        profile.store_password.assert_called_once_with("Demo", None)
+        profile.save.assert_not_called()
+        app.run.assert_not_awaited()
+        self.assertTrue(studio.state()["settings"]["password_saved"])
+        self.assertEqual(studio.state()["phase"], "error")
+        profile.store_password.side_effect = None
+        studio.command("start", {"network": "lan", "ssid": "Demo", "remember_password": False})
+        await asyncio.wait_for(studio.task, timeout=2)
+        profile.save.assert_called_once()
+        app.run.assert_awaited_once()
+        self.assertFalse(studio.state()["settings"]["password_saved"])
+
     def test_profile_only_persists_preferences(self):
         with TemporaryDirectory() as folder:
             profile = StudioProfile(Path(folder) / "studio.json")
@@ -36,6 +100,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(matching_ip([dict(neighbor, IPAddress="192.168.2.115")], address, 0x14, lan, True))
 
     async def test_http_session_lifecycle_and_preview(self):
+        frame_ready = asyncio.Event()
         release_cleanup = asyncio.Event()
 
         async def run(args, studio):
@@ -43,6 +108,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             studio.outputs = outputs
             outputs.on_frame(av.VideoFrame(160, 90, "yuv420p"))
             studio.report("hevc", 25, 4)
+            frame_ready.set()
             try:
                 await asyncio.Future()
             finally:
@@ -52,7 +118,9 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         profile_dir = TemporaryDirectory()
         self.addCleanup(profile_dir.cleanup)
         profile = StudioProfile(Path(profile_dir.name) / "studio.json")
-        studio = Studio(SimpleNamespace(build_parser=osmocam.build_parser, run=run), profile)
+        app = SimpleNamespace(build_parser=osmocam.build_parser, run=run,
+                              finish_thread_call=osmocam.finish_thread_call)
+        studio = Studio(app, profile)
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(studio))
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
@@ -77,6 +145,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await call("/api/state", headers={"Host": "example.org"}))[0], 403)
             self.assertEqual((await call("/api/start", {"network": "lan", "camera_ip": "bad"}, headers))[0], 400)
             self.assertEqual((await call("/api/start", {"virtual_camera": False}, headers))[0], 202)
+            await asyncio.wait_for(frame_ready.wait(), timeout=2)
             _, state = await call("/api/state")
             self.assertEqual(state["phase"], "live")
             self.assertEqual(state["telemetry"]["width"], 160)

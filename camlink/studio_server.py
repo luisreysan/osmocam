@@ -228,10 +228,11 @@ class Studio(logging.Handler):
                     settings[name] = previous[name]
         if args.ssid:
             supplied = bool(args.password)
+            saved_for_network = previous.get("password_saved") and previous.get("ssid") == args.ssid
             try:
                 if remember and not supplied:
                     args.password = await asyncio.to_thread(self.profile.password, args.ssid) or ""
-                    if not args.password and previous.get("password_saved") and previous.get("ssid") == args.ssid:
+                    if not args.password and saved_for_network:
                         raise RuntimeError("The saved Wi-Fi password is unavailable.")
                 with self.lock:
                     self.secret = args.password or ""
@@ -241,12 +242,20 @@ class Studio(logging.Handler):
                     )
                 settings["password_saved"] = bool(remember and args.password)
             except Exception:
-                with self.lock:
-                    self.logs.append("Could not access the system password vault. Wi-Fi credentials were not saved.")
-                if remember and not args.password and previous.get("password_saved") and previous.get("ssid") == args.ssid:
+                if not remember:
+                    if saved_for_network:
+                        raise RuntimeError(
+                            "Could not remove the saved Wi-Fi password. Unlock the system password vault and retry."
+                        ) from None
+                    with self.lock:
+                        self.logs.append("Could not verify removal of Wi-Fi credentials from the system password vault.")
+                elif not args.password and saved_for_network:
                     raise RuntimeError("Unlock the system password vault or enter the Wi-Fi password.") from None
+                else:
+                    with self.lock:
+                        self.logs.append("Could not access the system password vault. Wi-Fi credentials were not saved.")
         try:
-            await asyncio.to_thread(self.profile.save, settings)
+            await self.app.finish_thread_call(self.profile.save, settings)
         except OSError:
             with self.lock:
                 self.logs.append("Could not save Studio settings on this computer.")

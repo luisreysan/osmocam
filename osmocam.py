@@ -315,7 +315,7 @@ async def run_rtmp(args: argparse.Namespace, monitor=None) -> None:
                 await control.stop()
             except Exception:
                 log("Camera did not confirm RTMP stop")
-        receiver.stop()
+        await finish_thread_call(receiver.stop)
         if reader is not None:
             await asyncio.to_thread(reader.join, 3)
         outputs.close()
@@ -334,11 +334,11 @@ async def run_rtmp(args: argparse.Namespace, monitor=None) -> None:
 
 
 async def run(args: argparse.Namespace, monitor=None) -> None:
+    if sys.platform != "win32" and monitor is None:
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
     if getattr(args, "stream_mode", "liveview") == "rtmp":
         await run_rtmp(args, monitor)
         return
-    if sys.platform != "win32" and monitor is None:
-        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
     stop = threading.Event()
     outputs = Outputs(not args.no_vcam, args.fps)
     if monitor is not None:
