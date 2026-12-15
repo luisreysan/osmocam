@@ -10,7 +10,7 @@
 [![Tested with Osmo Nano · Pocket 3 · Action 4](https://img.shields.io/badge/tested%20with-Osmo%20Nano%20%C2%B7%20Pocket%203%20%C2%B7%20Action%204-1a8f42?style=for-the-badge)](#compatibility)
 [![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-Ko--fi-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/luisreysan)
 
-**[Compatibility](#compatibility)** &nbsp;·&nbsp; **[Requirements](#requirements)** &nbsp;·&nbsp; **[Install](#install-and-run)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Troubleshooting](#troubleshooting)** &nbsp;·&nbsp; **[Osmo Client](https://github.com/luisreysan/osmo-client)**
+**[Compatibility](#compatibility)** &nbsp;·&nbsp; **[Requirements](#requirements)** &nbsp;·&nbsp; **[Install](#install-and-run)** &nbsp;·&nbsp; **[Studio](#osmocam-studio)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Troubleshooting](#troubleshooting)** &nbsp;·&nbsp; **[Osmo Client](https://github.com/luisreysan/osmo-client)**
 
 </div>
 
@@ -47,6 +47,25 @@ without opening a video-call app.
 
 Want to take photos, change modes, ISO and formats, or download your files to your computer? See the
 companion app, **[Osmo Client](https://github.com/luisreysan/osmo-client)**.
+
+## OsmoCam Studio
+
+Launch the browser interface from the OsmoCam folder.
+
+- **Windows** — run `.\osmocam.bat --studio`.
+- **macOS and Linux** — run `sh osmocam.sh --studio`.
+
+Studio opens at <http://127.0.0.1:8765/>. Click **Scan**, choose your camera, then
+click **Start stream**. Use **Live View** for a responsive preview or **RTMP**
+for up to 1080p on the Osmo Action 4 (requires FFmpeg and a local network).
+
+If your computer uses Ethernet, select **Local network (LAN)**. On Windows, leave
+the camera IP blank to try automatic discovery. If Studio cannot identify the
+camera, enter its IP from your router's device list. Studio remembers your settings
+and can save the Wi-Fi password in your system's credential store.
+
+Enable **Virtual camera** to use the feed in compatible apps, or watch it in the
+Studio preview. **Stop** ends the stream and **Quit Studio** closes the app.
 
 ## Compatibility
 
@@ -216,7 +235,7 @@ for other projects.
 
 ## Privacy
 
-Everything stays on your computer. OsmoCam talks only to the camera and to `127.0.0.1`. The cameras you
+OsmoCam communicates with the camera over your local network and serves the browser preview only on `127.0.0.1`. Experimental RTMP listens on the private address you select. The cameras you
 link (Bluetooth address, name, and the camera's Wi-Fi password) are stored in `cameras.json`, shared
 with Osmo Client:
 
@@ -249,3 +268,26 @@ Third-party notices and credits: [NOTICE.md](NOTICE.md).
 
 [MIT](LICENSE). Note that OsmoCam uses pyvirtualcam (GPL-2.0) as a separately installed library; see
 [NOTICE.md](NOTICE.md).
+
+### Video quality and measurements
+
+The default proprietary Live View remains unchanged. Action 4 tests reported in this
+repository observed HEVC at 1280x720 and about 25 fps; recording format settings do
+not establish the Live View format. The default virtual camera outputs 1280x720;
+`--fps` sets its advertised frame rate, not the camera encoder. The log reports
+actual decoded dimensions and pixel format, decoded frames per second, incoming
+video bitrate, decoder errors and decoder queue drops. The latency figure starts
+at receipt of a frame's first packet and ends at output; it excludes capture,
+encoding and earlier network delay and is not end-to-end latency.
+
+`--preview-quality 95` raises the browser preview's JPEG quality (default 80,
+valid range 1–100). This affects only the browser preview, not the virtual camera
+or the native camera stream, and can increase CPU and bandwidth use.
+
+Experimental Action 4 RTMP can request 480p, 720p or 1080p at 30 fps. It requires
+FFmpeg on PATH, Bluetooth, a private IPv4 address on the computer, and the router
+SSID and password. It uses the camera's Wi-Fi connection and works with an
+Ethernet-only computer; the computer does not need a Wi-Fi adapter. See
+[RTMP setup and validation](docs/RTMP.md) and [protocol research](docs/VIDEO_QUALITY_RESEARCH.md).
+The camera's actual stream properties, startup time and quality remain unverified
+on your camera. RTMP may have substantially higher latency than Live View.

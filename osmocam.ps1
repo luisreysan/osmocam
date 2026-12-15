@@ -39,7 +39,13 @@ if (-not (Test-Path $python)) {
         exit 1
     }
 }
-$hash = (Get-FileHash $requirements -Algorithm SHA256).Hash
+$sha256 = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $stream = [System.IO.File]::OpenRead($requirements)
+    try { $hash = ([BitConverter]::ToString($sha256.ComputeHash($stream))).Replace('-', '') }
+    finally { $stream.Dispose() }
+}
+finally { $sha256.Dispose() }
 if (-not (Test-Path $stamp) -or (Get-Content $stamp) -ne $hash) {
     Write-Host 'Installing the requirements...'
     & $python -m pip install --disable-pip-version-check -q --only-binary=:all: -r $requirements

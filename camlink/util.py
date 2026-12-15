@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import logging
 import os
 import sys
 import time
 from pathlib import Path
 
+session_logger = logging.getLogger("osmocam.session")
+
 
 def log(message: str) -> None:
-    print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
+    line = f"[{time.strftime('%H:%M:%S')}] {message}"
+    session_logger.info(line)
+    print(line, flush=True)
 
 
 def data_dir() -> Path:
