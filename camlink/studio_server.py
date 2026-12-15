@@ -210,6 +210,17 @@ class Studio(logging.Handler):
         self.command(name, data)
 
     async def run_session(self, args, data, remember):
+        # A stopped session must still publish the result of a vault write.
+        preparation = asyncio.create_task(self.prepare_session(args, data, remember))
+        try:
+            await asyncio.shield(preparation)
+        except asyncio.CancelledError:
+            with contextlib.suppress(Exception):
+                await preparation
+            raise
+        await self.app.run(args, self)
+
+    async def prepare_session(self, args, data, remember):
         previous = self.settings
         settings = {
             "mode": args.stream_mode, "network": args.network_mode, "address": args.address or "",
@@ -237,7 +248,7 @@ class Studio(logging.Handler):
                 with self.lock:
                     self.secret = args.password or ""
                 if supplied or not remember:
-                    await self.app.finish_thread_call(
+                    await asyncio.to_thread(
                         self.profile.store_password, args.ssid, args.password if remember else None,
                     )
                 settings["password_saved"] = bool(remember and args.password)
@@ -255,13 +266,12 @@ class Studio(logging.Handler):
                     with self.lock:
                         self.logs.append("Could not access the system password vault. Wi-Fi credentials were not saved.")
         try:
-            await self.app.finish_thread_call(self.profile.save, settings)
+            await asyncio.to_thread(self.profile.save, settings)
         except OSError:
             with self.lock:
                 self.logs.append("Could not save Studio settings on this computer.")
         with self.lock:
             self.settings = settings
-        await self.app.run(args, self)
 
     async def scan(self):
         found = await ble.scan(6)

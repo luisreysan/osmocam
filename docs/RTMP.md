@@ -13,14 +13,18 @@ it using the camera menu. The host's Wi-Fi settings are not touched in LAN mode.
 ## Windows setup and validation
 
 1. Install OBS Studio and FFmpeg, and ensure `ffmpeg -version` works in
-   PowerShell. Use the existing Python 3.12 environment. The camera and PC must
+   PowerShell. Install a supported Python version as described in the
+   [requirements](../README.md#requirements). The camera and PC must
    be on a mutually reachable LAN; 2.4 GHz is sufficient if it carries the
    selected bitrate. Note the camera's DHCP address and the PC's Ethernet IPv4
    address, for example using `ipconfig`. Use the actual addresses below.
 2. Close Mimo and other clients. Run the existing automated checks:
 
    ```powershell
-   .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+   .\osmocam.bat --help
+   if ($LASTEXITCODE -eq 0) {
+       & "$env:LOCALAPPDATA\osmo-pc\venv-cam\Scripts\python.exe" -m unittest discover -s tests -v
+   }
    ```
 
 3. On a trusted private network, allow inbound TCP 1935 on the **private**
@@ -32,7 +36,7 @@ it using the camera menu. The host's Wi-Fi settings are not touched in LAN mode.
 
    ```powershell
    $env:OSMOCAM_WIFI_PASSWORD = Read-Host 'Router Wi-Fi password' -AsSecureString | ConvertFrom-SecureString -AsPlainText
-   .\.venv\Scripts\python.exe .\osmocam.py --network-mode lan --camera-ip 192.168.1.50 --ssid 'YOUR-ROUTER-SSID' --stream-mode rtmp --rtmp-address 192.168.1.10 --resolution 1080p --bitrate 6000 --vcam-resolution 1080p --fps 30 --preview-quality 95
+   .\osmocam.bat --network-mode lan --camera-ip 192.168.1.50 --ssid 'YOUR-ROUTER-SSID' --stream-mode rtmp --rtmp-address 192.168.1.10 --resolution 1080p --bitrate 6000 --vcam-resolution 1080p --fps 30 --preview-quality 95
    Remove-Item Env:OSMOCAM_WIFI_PASSWORD
    ```
 

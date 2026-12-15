@@ -33,8 +33,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
                     raise TimeoutError("Test did not release first profile write")
 
         profile.save.side_effect = save
-        app = SimpleNamespace(build_parser=osmocam.build_parser, run=AsyncMock(),
-                              finish_thread_call=osmocam.finish_thread_call)
+        app = SimpleNamespace(build_parser=osmocam.build_parser, run=AsyncMock())
         studio = Studio(app, profile)
         try:
             studio.command("start", {"address": "first"})
@@ -64,8 +63,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         profile = Mock()
         profile.load.return_value = {"ssid": "Demo", "password_saved": True}
         profile.store_password.side_effect = RuntimeError("vault locked")
-        app = SimpleNamespace(build_parser=osmocam.build_parser, run=AsyncMock(),
-                              finish_thread_call=osmocam.finish_thread_call)
+        app = SimpleNamespace(build_parser=osmocam.build_parser, run=AsyncMock())
         studio = Studio(app, profile)
         self.addCleanup(studio.close)
         studio.command("start", {"network": "lan", "ssid": "Demo", "remember_password": False})
@@ -82,6 +80,38 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         profile.save.assert_called_once()
         app.run.assert_awaited_once()
         self.assertFalse(studio.state()["settings"]["password_saved"])
+
+    async def test_stopping_during_password_removal_updates_profile_without_connecting(self):
+        removing = threading.Event()
+        release_removal = threading.Event()
+        profile = Mock()
+        profile.load.return_value = {"ssid": "Demo", "password_saved": True}
+
+        def remove_password(ssid, password):
+            removing.set()
+            if not release_removal.wait(timeout=5):
+                raise TimeoutError("Test did not release password removal")
+
+        profile.store_password.side_effect = remove_password
+        app = SimpleNamespace(build_parser=osmocam.build_parser, run=AsyncMock())
+        studio = Studio(app, profile)
+        try:
+            studio.command("start", {"network": "lan", "ssid": "Demo", "remember_password": False})
+            session = studio.task
+            self.assertTrue(await asyncio.to_thread(removing.wait, 2))
+            studio.command("stop", {})
+            release_removal.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(session, timeout=2)
+            profile.store_password.assert_called_once_with("Demo", None)
+            profile.save.assert_called_once()
+            self.assertFalse(profile.save.call_args.args[0]["password_saved"])
+            self.assertFalse(studio.state()["settings"]["password_saved"])
+            app.run.assert_not_awaited()
+        finally:
+            release_removal.set()
+            await studio.shutdown_session()
+            studio.close()
 
     def test_profile_only_persists_preferences(self):
         with TemporaryDirectory() as folder:
@@ -118,8 +148,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         profile_dir = TemporaryDirectory()
         self.addCleanup(profile_dir.cleanup)
         profile = StudioProfile(Path(profile_dir.name) / "studio.json")
-        app = SimpleNamespace(build_parser=osmocam.build_parser, run=run,
-                              finish_thread_call=osmocam.finish_thread_call)
+        app = SimpleNamespace(build_parser=osmocam.build_parser, run=run)
         studio = Studio(app, profile)
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(studio))
         worker = threading.Thread(target=server.serve_forever)

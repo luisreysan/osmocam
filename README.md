@@ -60,7 +60,8 @@ click **Start stream**. Use **Live View** for a responsive preview or **RTMP**
 for up to 1080p on the Osmo Action 4 (requires FFmpeg and a local network).
 
 If your computer uses Ethernet, select **Local network (LAN)**. On Windows, leave
-the camera IP blank for automatic discovery. Studio remembers your settings
+the camera IP blank to try automatic discovery. If Studio cannot identify the
+camera, enter its IP from your router's device list. Studio remembers your settings
 and can save the Wi-Fi password in your system's credential store.
 
 Enable **Virtual camera** to use the feed in compatible apps, or watch it in the
